@@ -9,10 +9,13 @@ Agnes Image 2.0 Flash MCP Server
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import re
 import sys
 from typing import Optional
 
+import httpx
 import mcp.types as types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -21,6 +24,21 @@ from .agnes_client import AgnesImageClient
 from .config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# ── 响应格式常量 ──────────────────────────────────────────
+
+VALID_RESPONSE_FORMATS = ("url", "b64_json")
+DEFAULT_RESPONSE_FORMAT = "url"
+
+# URL 后缀 → MIME type 映射
+_EXT_TO_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+}
 
 
 def create_app(settings: Optional[Settings] = None) -> Server:
@@ -97,6 +115,17 @@ def create_app(settings: Optional[Settings] = None) -> Server:
                             "minimum": 0,
                             "maximum": 9999999999,
                         },
+                        "response_format": {
+                            "type": "string",
+                            "enum": ["url", "b64_json"],
+                            "default": "url",
+                            "description": (
+                                "返回图片的格式。url（默认）：返回图片 URL，体积小，"
+                                "客户端需自行下载。b64_json：直接返回 base64 编码的"
+                                "图片二进制（MCP ImageContent），客户端无需再下载，"
+                                "但响应体较大（1-3MB/张）。"
+                            ),
+                        },
                     },
                     "required": ["prompt"],
                 },
@@ -142,6 +171,17 @@ def create_app(settings: Optional[Settings] = None) -> Server:
                             "description": "随机种子，用于复现相同的生成结果",
                             "minimum": 0,
                             "maximum": 9999999999,
+                        },
+                        "response_format": {
+                            "type": "string",
+                            "enum": ["url", "b64_json"],
+                            "default": "url",
+                            "description": (
+                                "返回图片的格式。url（默认）：返回图片 URL，体积小，"
+                                "客户端需自行下载。b64_json：直接返回 base64 编码的"
+                                "图片二进制（MCP ImageContent），客户端无需再下载，"
+                                "但响应体较大（1-3MB/张）。"
+                            ),
                         },
                     },
                     "required": ["prompt", "image_url"],
@@ -224,7 +264,7 @@ async def _handle_generate_image(
             seed=args.get("seed"),
         )
 
-        return _build_image_response(response, args["prompt"])
+        return _build_image_response(response, args["prompt"], args.get("response_format"))
 
     except Exception as e:
         logger.error("文生图失败: %s", e)
@@ -252,7 +292,7 @@ async def _handle_generate_from_image(
             seed=args.get("seed"),
         )
 
-        return _build_image_response(response, args["prompt"])
+        return _build_image_response(response, args["prompt"], args.get("response_format"))
 
     except Exception as e:
         logger.error("图生图失败: %s", e)
@@ -267,15 +307,33 @@ async def _handle_generate_from_image(
 def _build_image_response(
     response,
     prompt: str,
+    response_format: Optional[str] = None,
 ) -> list[types.TextContent | types.ImageContent]:
-    """构建图片生成响应"""
+    """
+    构建图片生成响应
+
+    Args:
+        response: Agnes API 响应
+        prompt: 原始提示词
+        response_format: url (默认) 或 b64_json
+
+    Returns:
+        MCP content 列表。response_format=url 时全部是 TextContent；
+        b64_json 时每张图用 ImageContent 返回。
+    """
+    fmt = (response_format or DEFAULT_RESPONSE_FORMAT).lower()
+    if fmt not in VALID_RESPONSE_FORMATS:
+        logger.warning("未知的 response_format=%r，回退到 url", response_format)
+        fmt = DEFAULT_RESPONSE_FORMAT
+
     result: list[types.TextContent | types.ImageContent] = []
 
-    # 添加文本摘要
+    # 文本摘要
     summary = (
         f"✅ 图片生成成功！\n"
         f"📝 提示词: {prompt[:100]}{'...' if len(prompt) > 100 else ''}\n"
         f"🖼️ 生成数量: {len(response.data)} 张\n"
+        f"📦 返回格式: {fmt}\n"
         f"⏱️ 生成时间: {response.created}\n"
     )
 
@@ -287,14 +345,89 @@ def _build_image_response(
 
     result.append(types.TextContent(type="text", text=summary))
 
-    # 添加每张图片的信息
+    # 图片
     for i, img in enumerate(response.data):
-        img_info = f"🖼️ 图片 {i + 1}: {img.url}"
-        if img.revised_prompt:
-            img_info += f"\n   ✨ 优化后的提示词: {img.revised_prompt[:200]}"
-        result.append(types.TextContent(type="text", text=img_info))
+        if fmt == "b64_json":
+            # 尝试下载并编码为 base64
+            fetched = _try_fetch_image_as_base64(img.url)
+            if fetched is not None:
+                b64_data, mime = fetched
+                result.append(
+                    types.ImageContent(
+                        type="image",
+                        data=b64_data,
+                        mimeType=mime,
+                    )
+                )
+                # 保留 URL 作为附属信息（方便调试）
+                result.append(
+                    types.TextContent(
+                        type="text",
+                        text=f"🖼️ 图片 {i + 1} 源 URL: {img.url} ({mime})",
+                    )
+                )
+            else:
+                # 下载失败 → 降级为 URL 文本
+                logger.warning("下载图片失败，降级为 URL 文本: %s", img.url)
+                result.append(
+                    types.TextContent(
+                        type="text",
+                        text=(
+                            f"🖼️ 图片 {i + 1}（⚠️ 下载失败，仅返回 URL）: {img.url}"
+                        ),
+                    )
+                )
+        else:
+            # url 格式：原行为
+            img_info = f"🖼️ 图片 {i + 1}: {img.url}"
+            if img.revised_prompt:
+                img_info += f"\n   ✨ 优化后的提示词: {img.revised_prompt[:200]}"
+            result.append(types.TextContent(type="text", text=img_info))
 
     return result
+
+
+def _try_fetch_image_as_base64(url: str) -> Optional[tuple[str, str]]:
+    """
+    下载图片并编码为 base64
+
+    Returns:
+        (base64_str, mime_type) 或 None（失败时）
+    """
+    try:
+        with httpx.Client(timeout=60.0) as http:
+            resp = http.get(url)
+            resp.raise_for_status()
+            data = resp.content
+            mime = _detect_mime(url, resp.headers.get("content-type", ""))
+    except Exception as e:
+        logger.error("下载图片失败: url=%s err=%s", url, e)
+        return None
+
+    b64 = base64.b64encode(data).decode("ascii")
+    return b64, mime
+
+
+def _detect_mime(url: str, content_type: str) -> str:
+    """
+    推断图片 MIME 类型
+
+    优先级：Content-Type header > URL 后缀 > 默认 image/png
+    """
+    if content_type:
+        # 可能是 "image/png; charset=..."，只取主类型
+        primary = content_type.split(";", 1)[0].strip().lower()
+        if primary.startswith("image/"):
+            return primary
+
+    # 从 URL 后缀推断
+    m = re.search(r"\.(png|jpg|jpeg|webp|gif|bmp)(?:\?|#|$)", url, re.IGNORECASE)
+    if m:
+        ext = "." + m.group(1).lower()
+        if ext in _EXT_TO_MIME:
+            return _EXT_TO_MIME[ext]
+
+    return "image/png"
 
 
 # ── 入口 ──────────────────────────────────────────────────
