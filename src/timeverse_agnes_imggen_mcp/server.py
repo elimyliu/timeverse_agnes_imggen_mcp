@@ -328,21 +328,30 @@ def _build_image_response(
 
     result: list[types.TextContent | types.ImageContent] = []
 
-    # 文本摘要
-    summary = (
-        f"✅ 图片生成成功！\n"
-        f"📝 提示词: {prompt[:100]}{'...' if len(prompt) > 100 else ''}\n"
-        f"🖼️ 生成数量: {len(response.data)} 张\n"
-        f"📦 返回格式: {fmt}\n"
-        f"⏱️ 生成时间: {response.created}\n"
-    )
+    # 文本摘要 —— 把图片 URL 也放进来，因为不少 MCP 客户端
+    # 只显示第一个 TextContent，单独的 per-image TextContent 会被隐藏
+    summary_lines = [
+        f"✅ 图片生成成功！",
+        f"📝 提示词: {prompt[:100]}{'...' if len(prompt) > 100 else ''}",
+        f"🖼️ 生成数量: {len(response.data)} 张",
+        f"📦 返回格式: {fmt}",
+        f"⏱️ 生成时间: {response.created}",
+    ]
 
     if response.usage:
-        summary += (
+        summary_lines.append(
             f"📊 Token 消耗: {response.usage.total_tokens} "
-            f"(prompt: {response.usage.prompt_tokens})\n"
+            f"(prompt: {response.usage.prompt_tokens})"
         )
 
+    # 把每张图的 URL 内联到 summary，确保始终可见
+    for i, img in enumerate(response.data):
+        if img.url:
+            summary_lines.append(f"\n🖼️ 图片 {i + 1} URL: {img.url}")
+        else:
+            summary_lines.append(f"\n🖼️ 图片 {i + 1}（⚠️ 无 URL）")
+
+    summary = "\n".join(summary_lines)
     result.append(types.TextContent(type="text", text=summary))
 
     # 图片
@@ -378,7 +387,8 @@ def _build_image_response(
                     )
                 )
         else:
-            # url 格式：原行为
+            # url 格式：原行为（作为 TextContent 副本保留，
+            # 避免某些客户端只展示第一个 TextContent 时丢失 URL）
             img_info = f"🖼️ 图片 {i + 1}: {img.url}"
             if img.revised_prompt:
                 img_info += f"\n   ✨ 优化后的提示词: {img.revised_prompt[:200]}"

@@ -260,6 +260,69 @@ def test_build_image_response_with_usage() -> None:
     assert "Token 消耗" in result[0].text
     assert "prompt: 50" in result[0].text
     assert "100" in result[0].text
+    # URL 也应内联到 summary 中（防止只显示第一个 TextContent 的客户端丢失 URL）
+    assert "https://example.com/img.png" in result[0].text
+    assert "图片 1 URL" in result[0].text
+
+
+def test_build_image_response_url_inlined_in_summary() -> None:
+    """测试 URL 内联到 summary 中（修复 MCP 客户端只显示第一个 TextContent 的问题）"""
+    resp = _build_mock_response(
+        data=[
+            {"url": "https://example.com/a.png", "revised_prompt": None},
+            {"url": "https://example.com/b.jpg", "revised_prompt": None},
+        ],
+        created=1700000000,
+        with_usage=False,
+    )
+
+    result = _build_image_response(resp, "two cats", response_format="url")
+
+    # 第一条（summary）必须包含两张图的 URL
+    summary = result[0].text
+    assert "https://example.com/a.png" in summary
+    assert "https://example.com/b.jpg" in summary
+    assert "图片 1 URL" in summary
+    assert "图片 2 URL" in summary
+
+
+def test_build_image_response_empty_data() -> None:
+    """测试空 data 时的边界情况（防御性）"""
+    resp = _build_mock_response(
+        data=[],
+        created=1700000000,
+        with_usage=False,
+    )
+
+    result = _build_image_response(resp, "no images")
+
+    # summary 应说明 0 张
+    assert "生成数量: 0 张" in result[0].text
+    # 不应有"图片 N URL" 行
+    assert "图片 1 URL" not in result[0].text
+    # total length 至少 1 (summary 自身)
+    assert len(result) >= 1
+
+
+def test_build_image_response_empty_url_fallback() -> None:
+    """测试空 url 字段（API 返回异常）"""
+    # 构造一个 data 项 url 为空字符串的响应
+    from timeverse_agnes_imggen_mcp.models import (
+        ImageGenerationResponse,
+        ImageObject,
+        GenerationUsage,
+    )
+
+    resp = ImageGenerationResponse(
+        created=1700000000,
+        data=[ImageObject(url="", revised_prompt=None)],
+        usage=GenerationUsage(prompt_tokens=0, total_tokens=0),
+    )
+
+    result = _build_image_response(resp, "weird response")
+
+    # 应有"无 URL"提示
+    assert "无 URL" in result[0].text
 
 
 # ── response_format 参数测试 ─────────────────────────────
