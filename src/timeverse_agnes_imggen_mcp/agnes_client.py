@@ -94,7 +94,7 @@ class AgnesImageClient:
             timeout: HTTP 请求超时时间（秒）
         """
         settings = get_settings()
-        self.api_key = api_key or settings.agnes_api_key or os.getenv("AGNES_API_KEY")
+        self.api_key = api_key or settings.AGNES_API_KEY or os.getenv("AGNES_API_KEY")
 
         if not self.api_key:
             raise ValueError(
