@@ -159,6 +159,72 @@ pytest --cov=timeverse_agnes_imggen_mcp --cov-report=html
 
 ---
 
+## 🪐 配置 TimeVerse Studio（自研 AI 客户端）
+
+[TimeVerse Studio](https://github.com/) 是我们自研的 AI 客户端，原生支持 MCP 协议，可一键接入本服务。
+
+### 方式一：uvx 直接运行（推荐）
+
+无需本地安装，使用 `uvx` 直接拉取并运行最新版本：
+
+```json
+{
+  "mcpServers": {
+    "timeverse-agnes-imggen": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "timeverse-agnes-imggen-mcp",
+        "timeverse-agnes-imggen"
+      ],
+      "env": {
+        "AGNES_API_KEY": "your_api_key_here"
+      }
+    }
+  }
+}
+```
+
+> 💡 首次运行 `uvx` 会自动创建临时虚拟环境并安装依赖，后续调用秒级启动。
+> 如需锁定版本，可将包名改为 `timeverse-agnes-imggen-mcp==x.y.z`（例如 `0.1.0`）。
+
+### 方式二：指定 Python 解释器 + uvx
+
+如果系统中有多个 Python 版本，可显式指定：
+
+```json
+{
+  "mcpServers": {
+    "timeverse-agnes-imggen": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.11",
+        "--from",
+        "timeverse-agnes-imggen-mcp",
+        "timeverse-agnes-imggen"
+      ],
+      "env": {
+        "AGNES_API_KEY": "your_api_key_here"
+      }
+    }
+  }
+}
+```
+
+### 方式三：源码本地运行
+
+进入 TimeVerse Studio 设置 → MCP 服务器 → 添加服务器，填写：
+
+- **名称**: `timeverse-agnes-imggen`
+- **命令**: `uvx`
+- **参数**: `--from timeverse-agnes-imggen-mcp timeverse-agnes-imggen`
+- **环境变量**: `AGNES_API_KEY=your_api_key_here`
+
+保存后点击「连接测试」，状态显示 `connected` 即配置成功。
+
+---
+
 ## 🔌 配置 MCP 客户端
 
 ### Claude Desktop
