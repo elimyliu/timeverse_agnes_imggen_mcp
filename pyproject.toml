@@ -38,6 +38,19 @@ timeverse-agnes-imggen = "timeverse_agnes_imggen_mcp.server:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/timeverse_agnes_imggen_mcp"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.github",
+    "/.git",
+    "/.venv",
+    "/dist",
+    "/.pytest_cache",
+    "/.mypy_cache",
+    "/.ruff_cache",
+    "/__pycache__",
+    "/*.egg-info",
+]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
