@@ -179,53 +179,46 @@ def test_parse_error_invalid_json(client: AgnesImageClient) -> None:
     assert error is None
 
 
-@patch("timeverse_agnes_imggen_mcp.agnes_client.AgnesImageClient._client")
-def test_http_401_auth_error(mock_client: MagicMock, client: AgnesImageClient) -> None:
+def test_http_401_auth_error(client: AgnesImageClient) -> None:
     """测试 401 认证错误"""
     mock_response = MagicMock(spec=httpx.Response)
     mock_response.status_code = 401
     mock_response.json.return_value = {
         "error": {"code": "invalid_api_key", "message": "Invalid API key", "type": "auth_error"}
     }
-    mock_client.post.return_value = mock_response
+    with patch.object(client._client, "post", return_value=mock_response):
+        with pytest.raises(AgnesAuthError, match="API Key 无效"):
+            client._call_api(ImageGenerationRequest(prompt="test"))
 
-    with pytest.raises(AgnesAuthError, match="API Key 无效"):
-        client._call_api(ImageGenerationRequest(prompt="test"))
 
-
-@patch("timeverse_agnes_imggen_mcp.agnes_client.AgnesImageClient._client")
-def test_http_429_rate_limit(mock_client: MagicMock, client: AgnesImageClient) -> None:
+def test_http_429_rate_limit(client: AgnesImageClient) -> None:
     """测试 429 频率限制"""
     mock_response = MagicMock(spec=httpx.Response)
     mock_response.status_code = 429
     mock_response.json.return_value = {
         "error": {"code": "rate_limit_exceeded", "message": "Too many requests", "type": "rate_limit"}
     }
-    mock_client.post.return_value = mock_response
+    with patch.object(client._client, "post", return_value=mock_response):
+        with pytest.raises(AgnesRateLimitError, match="请求频率超限"):
+            client._call_api(ImageGenerationRequest(prompt="test"))
 
-    with pytest.raises(AgnesRateLimitError, match="请求频率超限"):
-        client._call_api(ImageGenerationRequest(prompt="test"))
 
-
-@patch("timeverse_agnes_imggen_mcp.agnes_client.AgnesImageClient._client")
-def test_http_500_server_error(mock_client: MagicMock, client: AgnesImageClient) -> None:
+def test_http_500_server_error(client: AgnesImageClient) -> None:
     """测试 500 服务端错误"""
     mock_response = MagicMock(spec=httpx.Response)
     mock_response.status_code = 500
     mock_response.json.return_value = {
         "error": {"code": "server_error", "message": "Internal server error", "type": "server_error"}
     }
-    mock_client.post.return_value = mock_response
-
-    with pytest.raises(AgnesAPIError, match="API 返回错误"):
-        client._call_api(ImageGenerationRequest(prompt="test"))
+    with patch.object(client._client, "post", return_value=mock_response):
+        with pytest.raises(AgnesAPIError, match="API 返回错误"):
+            client._call_api(ImageGenerationRequest(prompt="test"))
 
 
 # ── 成功响应解析测试 ────────────────────────────────────
 
 
-@patch("timeverse_agnes_imggen_mcp.agnes_client.AgnesImageClient._client")
-def test_success_response(mock_client: MagicMock, client: AgnesImageClient) -> None:
+def test_success_response(client: AgnesImageClient) -> None:
     """测试成功响应解析"""
     mock_response = MagicMock(spec=httpx.Response)
     mock_response.status_code = 200
@@ -239,9 +232,8 @@ def test_success_response(mock_client: MagicMock, client: AgnesImageClient) -> N
             "total_tokens": 500,
         },
     }
-    mock_client.post.return_value = mock_response
-
-    response = client._call_api(ImageGenerationRequest(prompt="a cat"))
+    with patch.object(client._client, "post", return_value=mock_response):
+        response = client._call_api(ImageGenerationRequest(prompt="a cat"))
 
     assert response.created == 1700000000
     assert len(response.data) == 1
@@ -252,8 +244,7 @@ def test_success_response(mock_client: MagicMock, client: AgnesImageClient) -> N
     assert response.usage.total_tokens == 500
 
 
-@patch("timeverse_agnes_imggen_mcp.agnes_client.AgnesImageClient._client")
-def test_success_response_no_usage(mock_client: MagicMock, client: AgnesImageClient) -> None:
+def test_success_response_no_usage(client: AgnesImageClient) -> None:
     """测试无用量信息的响应"""
     mock_response = MagicMock(spec=httpx.Response)
     mock_response.status_code = 200
@@ -264,9 +255,8 @@ def test_success_response_no_usage(mock_client: MagicMock, client: AgnesImageCli
             {"url": "https://example.com/img2.png"},
         ],
     }
-    mock_client.post.return_value = mock_response
-
-    response = client._call_api(ImageGenerationRequest(prompt="two cats", n=2))
+    with patch.object(client._client, "post", return_value=mock_response):
+        response = client._call_api(ImageGenerationRequest(prompt="two cats", n=2))
 
     assert len(response.data) == 2
     assert response.usage is None
