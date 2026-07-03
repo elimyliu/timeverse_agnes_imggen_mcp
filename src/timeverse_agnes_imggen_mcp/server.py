@@ -8,7 +8,9 @@ Agnes Image 2.0 Flash MCP Server
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 from typing import Optional
 
 import mcp.types as types
@@ -298,10 +300,8 @@ def _build_image_response(
 # ── 入口 ──────────────────────────────────────────────────
 
 
-async def main() -> None:
-    """MCP Server 入口"""
-    import sys
-
+async def _async_main() -> None:
+    """MCP Server 异步入口（供 asyncio.run 调用）"""
     settings = get_settings()
 
     # 配置日志
@@ -329,12 +329,15 @@ async def main() -> None:
         await app.run(
             read_stream=read_stream,
             write_stream=write_stream,
-            app=app,
+            initialization_options=app.create_initialization_options(),
             raise_exceptions=settings.DEBUG,
         )
 
 
-if __name__ == "__main__":
-    import asyncio
+def main() -> None:
+    """MCP Server 同步入口（console_script 入口）"""
+    asyncio.run(_async_main())
 
-    asyncio.run(main())
+
+if __name__ == "__main__":
+    main()
